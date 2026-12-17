@@ -125,6 +125,88 @@ class support_vlbireduce(object):
         return gateduvfile, ungateduvfile, numinbeams, inbeamfiles, inbeamuvdatas, \
                targetnames, inbeamnames, phscalnames, ampcalsrc
 
+    def inbeam_parenttarget(self, inbeamsrc, numtargets, inbeamnames, targetnames):
+        """Index of the target an inbeam calibrator (or, for inverse referencing, the target itself) belongs to."""
+        parenttarget = -1
+        for i in range(numtargets):
+             if parenttarget >= 0: break
+             for s in inbeamnames[i]:
+                 if inbeamsrc == s:
+                     parenttarget = i
+                     break
+             if inbeamsrc == targetnames[i]:
+                 parenttarget = i
+                 break
+        if parenttarget < 0:
+            print(("Couldn't find a parent target for " + inbeamsrc + \
+                  " - this should never happen, aborting!"))
+            sys.exit()
+        return parenttarget
+
+    def inbeamselfcal_solmins(self, config, doampcal, dosecondary, sumifs):
+        """Solution interval (min) of the inbeam CALIB step selected by doampcal/dosecondary/sumifs; <0 = skip."""
+        solmins = -1
+        if doampcal:
+            if not sumifs:
+                try:
+                    solmins = config['inbeamcalibapnmins']
+                except KeyError:
+                    print("No key for inbeamcalibapnmins, will skip inbeamapn calib for this source")
+            else:
+                try:
+                    solmins = config['inbeamcalibap1mins']
+                except KeyError: pass
+        else:
+            if dosecondary:
+                if not sumifs:
+                    try:
+                        solmins = config['inbeamcalibspnmins']
+                    except KeyError: pass
+                else:
+                    try:
+                        solmins = config['inbeamcalibsp1mins']
+                    except KeyError: pass
+            else:
+                if sumifs:
+                    solmins = config['inbeamcalibp1mins']
+                else:
+                    try:
+                        solmins = config['inbeamcalibpnmins']
+                    except KeyError: pass
+        return solmins
+
+    def inbeamselfcal_tablenames(self, doneinbeams, inbeamfilenums, targetconfigs, doampcal, dosecondary, sumifs,
+                                 targetnames, numtargets, inbeamnames):
+        """
+        The (tocalnames, tocalindices) that inbeamselfcal() returns, without loading data or running CALIB
+        (used for --targetonly, where the inbeam SN tables are taken from tabledir). Mirrors the name logic of
+        inbeamselfcal(): 'CONCAT<target index>' for multiple primary inbeams (first one only) or a separate-IF
+        model, the inbeam source name otherwise (and always for inverse referencing).
+        """
+        tocalnames = []
+        tocalindices = []
+        for (inbeamsrc, targetfilenum) in zip(doneinbeams, inbeamfilenums):
+            parenttarget = self.inbeam_parenttarget(inbeamsrc, numtargets, inbeamnames, targetnames)
+            config = targetconfigs[parenttarget]
+            if self.inbeamselfcal_solmins(config, doampcal, dosecondary, sumifs) < 0:
+                print("Skipping " + inbeamsrc + " (target-only: saved tables are kept)")
+                continue
+            primaries = config['primaryinbeam'].split(',')
+            if len(primaries) == 1 or primaries[0] == inbeamsrc:
+                tocalindices.append(parenttarget)
+            if targetfilenum >= 0:
+                if not dosecondary and len(primaries) > 1:
+                    if primaries[0] == inbeamsrc:
+                        tocalnames.append('CONCAT' + str(parenttarget))
+                elif config['separateifmodel']:
+                    tocalnames.append('CONCAT' + str(parenttarget))
+                else:
+                    tocalnames.append(inbeamsrc)
+            else: ## inverse referencing
+                tocalnames.append(inbeamsrc)
+        print("Target-only: inbeam tables to apply: " + str(tocalnames))
+        return tocalnames, tocalindices
+
     def inbeamselfcal(self, doneinbeams, inbeamfilenums, inbeamuvdatas, gateduvdata,
                       expconfig, targetconfigs, modeldir, modeltype, targetonly,
                       calonly, beginif, endif, doampcal, dosecondary, sumifs,
@@ -188,61 +270,28 @@ class support_vlbireduce(object):
             #tocalindices.append(i)
             #tocalconfigs.append(targetconfigs[i])
 
-        if not targetonly:
+        if targetonly:
+            ## --targetonly: the inbeam data are not loaded and no CALIB is run, but the caller still needs the
+            ## names of the saved inbeam SN tables (tables/<src>.icalib.*.sn from an earlier full run) so that
+            ## applyinbeamcalib applies them to the target. These lists used to be returned empty here, so a
+            ## target-only run silently skipped the inbeam calibration of the target.
+            return self.inbeamselfcal_tablenames(doneinbeams, inbeamfilenums, targetconfigs, doampcal,
+                                                 dosecondary, sumifs, targetnames, numtargets, inbeamnames)
+        else:
             simplecal = True
             print(doneinbeams)
             ## >>> for inverse referencing, inbeamsrc is the pulsar!
             for (inbeamsrc, targetfilenum) in zip(doneinbeams, inbeamfilenums): 
             ## <<<
                 ## >>> get parenttarget, the index for the target
-                parenttarget = -1
-                for i in range(numtargets):
-                     if parenttarget >= 0: break
-                     for s in inbeamnames[i]:
-                         if inbeamsrc == s:
-                             parenttarget = i
-                             break
-                     if inbeamsrc == targetnames[i]:
-                         parenttarget = i
-                         break
-                if parenttarget < 0:
-                    print(("Couldn't find a parent target for " + inbeamsrc + \
-                          " - this should never happen, aborting!"))
-                    sys.exit()
+                parenttarget = self.inbeam_parenttarget(inbeamsrc, numtargets, inbeamnames, targetnames)
                 ## <<<
                 config = targetconfigs[parenttarget]
                 print(("Parenttarget is", parenttarget))
                 print(("Sumifs is", sumifs))
                 print(("Doampcal is", doampcal))
                 print(("Desecondary is", dosecondary))
-                solmins = -1
-                if doampcal:
-                    if not sumifs:
-                        try:
-                            solmins = config['inbeamcalibapnmins']
-                        except KeyError:
-                            print("No key for inbeamcalibapnmins, will skip inbeamapn calib for this source")
-                    else:
-                        try:
-                            solmins = config['inbeamcalibap1mins']
-                        except KeyError: pass
-                else:
-                    if dosecondary:
-                        if not sumifs:
-                            try:
-                                solmins = config['inbeamcalibspnmins']
-                            except KeyError: pass
-                        else:
-                            try:
-                                solmins = config['inbeamcalibsp1mins']
-                            except KeyError: pass
-                    else:
-                        if sumifs:
-                            solmins = config['inbeamcalibp1mins']
-                        else:
-                            try:
-                                solmins = config['inbeamcalibpnmins']
-                            except KeyError: pass
+                solmins = self.inbeamselfcal_solmins(config, doampcal, dosecondary, sumifs)
                 if solmins < 0:
                     print(("Skipping " + inbeamsrc))
                     if sumifs:
