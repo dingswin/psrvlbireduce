@@ -3478,6 +3478,31 @@ def applysntable(uvdataset, snversion, interpol, clversion, refant,
 
 ##### Merge SN tables ##########################################################
 def mergesntables(uvdataset, startsnver, sncount, refant):
+    """
+    Merge SN tables startsnver .. startsnver+sncount-1 into SN table startsnver+sncount (CLCAL MERG).
+
+    The callers then apply SN table startsnver+sncount, so the range must be exactly the tables
+    they have just loaded. CLCAL does not complain about a bad range: with sncount = 0 it is
+    given SNVER > INVERS and quietly merges the previous SN table (startsnver-1), which the
+    caller then applies a second time. That is how --targetonly runs came to apply the phase
+    reference APN solutions three times. So check the range and stop rather than calibrate wrongly.
+    """
+    lastsnver = startsnver + sncount - 1
+    present = sorted(t[0] for t in uvdataset.tables if t[1][-2:] == 'SN')
+    problem = None
+    if sncount < 1:
+        problem = "there are no SN tables to merge (asked for %d starting at version %d)" % (sncount, startsnver)
+    elif any(v not in present for v in range(startsnver, lastsnver + 1)):
+        problem = "SN tables %d to %d should all exist, but the tables present are %s" % \
+                  (startsnver, lastsnver, present)
+    elif present and present[-1] > lastsnver:
+        problem = "SN tables above version %d exist already (%s), so the merged table would not be " \
+                  "version %d as the caller expects" % (lastsnver, [v for v in present if v > lastsnver],
+                                                         lastsnver + 1)
+    if problem:
+        print("ERROR in mergesntables for %s: %s." % (uvdataset, problem))
+        print("This is a bookkeeping error in the pipeline: continuing would apply the wrong SN table. Aborting.")
+        sys.exit(1)
     clcal = AIPSTask('clcal', version = aipsver)
     clcal.indata = uvdataset
     clcal.opcode = 'MERG'

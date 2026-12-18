@@ -894,6 +894,13 @@ class support_vlbireduce(object):
                         print('Sorry, this feature has not been yet implemented; aborting for now')
                         sys.exit()
             sncount += 1
+        if sncount == 0:
+            ## Nothing was loaded, so there is nothing to apply: merging and applying anyway would re-apply
+            ## whatever SN table came before (see vlbatasks.mergesntables). An enabled inbeam step with no
+            ## tables means the list of tables was built wrongly, so stop.
+            print("ERROR: no inbeam SN tables to apply (tocalnames is empty) although this inbeam calibration "
+                  "step is enabled. Aborting rather than applying an earlier SN table again.")
+            sys.exit(1)
         ######################################################################################
         ## merge the new tables (for diffferent target group)
         ######################################################################################
